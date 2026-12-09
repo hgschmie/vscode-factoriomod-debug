@@ -11,6 +11,7 @@ await suite('CLI script.dat dump', async ()=>{
 		const result = await forkTest(fmtk,
 			["scriptdat", path.join(import.meta.dirname, 'test-script_1.1.dat')],
 			{cwd: import.meta.dirname});
+		assert(result.stdout);
 		const expected = JSON.parse(await fsp.readFile(path.join(import.meta.dirname, 'test-script_1.1.json'), "utf8"));
 		assert.partialDeepStrictEqual(JSON.parse(result.stdout.toString("utf8")), expected);
 	});
@@ -19,6 +20,7 @@ await suite('CLI script.dat dump', async ()=>{
 		const result = await forkTest(fmtk,
 			["scriptdat", path.join(import.meta.dirname, 'test-script.dat')],
 			{cwd: import.meta.dirname});
+		assert(result.stdout);
 		const expected = JSON.parse(await fsp.readFile(path.join(import.meta.dirname, 'test-script.json'), "utf8"));
 		assert.deepEqual(JSON.parse(result.stdout.toString("utf8")), expected);
 	});
