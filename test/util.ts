@@ -2,8 +2,8 @@ import type { ForkOptions } from "child_process";
 import { fork } from "child_process";
 
 export interface ForkResult {
-	stdout: Buffer
-	stderr: Buffer
+	stdout: Buffer | null
+	stderr: Buffer | null
 }
 
 export interface ForkErrorResult extends ForkResult {
@@ -21,21 +21,20 @@ export async function forkTest(modulePath:string, args:readonly string[], option
 	const proc = fork(modulePath, args, Object.assign({}, options, {stdio: "pipe"} as ForkOptions));
 	proc.stdin?.end();
 	return new Promise<ForkResult>((resolve, reject)=>{
-		proc.on('exit', (code, signal)=>{
-			const stdout = proc.stdout?.read();
-			const stderr = proc.stderr?.read();
+		const stdout: Buffer[] = [];
+		const stderr: Buffer[] = [];
+		proc.stdout?.on('data', (chunk: Buffer)=>stdout.push(chunk));
+		proc.stderr?.on('data', (chunk: Buffer)=>stderr.push(chunk));
+		proc.once('error', reject);
+		proc.once('close', (code, signal)=>{
+			const result = {
+				stdout: stdout.length ? Buffer.concat(stdout) : null,
+				stderr: stderr.length ? Buffer.concat(stderr) : null,
+			};
 			if (code === 0) {
-				resolve({
-					stdout: stdout,
-					stderr: stderr,
-				});
-			} else  {
-				reject({
-					stdout: stdout,
-					stderr: stderr,
-					code: code,
-					signal: signal,
-				} as ForkErrorResult);
+				resolve(result);
+			} else {
+				reject({...result, code, signal});
 			}
 		});
 	});
