@@ -17,6 +17,7 @@ import "./lsp";
 import "./scriptdat";
 
 await program
+	.version(bundleVersion)
 	.description(`${displayName} ${bundleVersion}`)
 	.helpCommand("help")
 	.showHelpAfterError()
