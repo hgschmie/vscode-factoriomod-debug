@@ -38,7 +38,7 @@ export async function GenerateDocs(docsjson:string, protosjson:string, baseuri:U
 					const plink = pdocs.resolve_link(matches[2], matches[3]);
 					if (plink) {
 						const uri = URI.parse(plink);
-						node.url = Utils.joinPath(baseuri, plink).with({query: uri.query, fragment: uri.fragment}).toString();
+						node.url = Utils.joinPath(baseuri, uri.path).with({query: uri.query, fragment: uri.fragment}).toString();
 					}
 					break;
 				case 'auxiliary':
