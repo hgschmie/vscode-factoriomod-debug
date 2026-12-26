@@ -404,7 +404,9 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 			const read = this.readTypes!.readConcept(concept);
 			if (!read) { continue; }
 			const readName = `${name}.read`;
-			const inner = await this.LuaLS_type(read.type, {file, table_class_name: readName, source_class_name: read.source, format_description});
+			// Named structs keep .read as an alias for existing annotations.
+			const className = this.readTypes!.hasNestedStruct(name) ? `${name}.struct` : readName;
+			const inner = await this.LuaLS_type(read.type, {file, table_class_name: className, source_class_name: read.source, format_description});
 			if (name === "Vector" && inner instanceof LuaLSTuple) {
 				// Explicit numeric fields keep indexed reads precise across optional-value guards.
 				const vector = new LuaLSClass(readName);
@@ -914,8 +916,9 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 					typeof options[0] === "object" && options[0].complex_type==="table" &&
 					options.slice(1).every(t=>typeof t === "object" && t.complex_type==="tuple")) {
 					// table or tuple(s)
+					const split = in_parent && this.readTypes?.hasNestedStruct(in_parent.table_class_name);
 					return new LuaLSUnion([
-						await this.LuaLS_type(options[0], sub_parent(`struct`)),
+						await this.LuaLS_type(options[0], sub_parent(split ? "input" : "struct")),
 						...await Promise.all(api_type.options.slice(1).map((t, i)=>this.LuaLS_type(t, sub_parent(`${i+1}`)))),
 					]);
 				} else if (options.length === 2 &&

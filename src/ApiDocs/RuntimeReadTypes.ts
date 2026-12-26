@@ -84,7 +84,7 @@ export class RuntimeReadTypes {
 	private readonly inputs:Set<string>;
 	// A projected field still accepts the original type when a mod edits the record.
 	readonly writes = new WeakMap<ApiParameter, ApiType>();
-	private readonly normalized = new Map([
+	private readonly names = new Map([
 		["MapPosition", "MapPosition.struct"], ["TilePosition", "TilePosition.struct"],
 		["ChunkPosition", "ChunkPosition.struct"], ["EquipmentPosition", "EquipmentPosition.struct"],
 		["GuiLocation", "GuiLocation.struct"], ["Vector3D", "Vector3D.struct"],
@@ -92,7 +92,6 @@ export class RuntimeReadTypes {
 		["Color", "Color.read"], ["ColorModifier", "ColorModifier.read"],
 		["ScriptRenderTarget", "ScriptRenderTargetTable"],
 	]);
-	private readonly names = new Map(this.normalized);
 	readonly usedConcepts = new Set<string>();
 
 	constructor(docs: ApiDocs) {
@@ -113,12 +112,20 @@ export class RuntimeReadTypes {
 		}
 		for (const name of this.names.keys()) {
 			for (const user of dependents.get(name) ?? []) {
-				// A named struct can itself contain normalized fields, as in BoundingBox.
-				if (!this.names.has(user) || this.names.get(user) === `${user}.struct`) {
+				if (this.names.get(user) === `${user}.struct`) {
+					// Keep the public .struct name for named reads, even in handwritten annotations.
+					this.usedConcepts.add(user);
+				} else if (!this.names.has(user)) {
 					this.names.set(user, `${user}.read`);
 				}
 			}
 		}
+	}
+
+	// A box passed to the engine can have named corners containing positional coordinates.
+	// Separate that input from the recursively normalized struct returned by the engine.
+	hasNestedStruct(name:string) {
+		return this.names.get(name) === `${name}.struct` && this.usedConcepts.has(name);
 	}
 
 	// Both RGB and RGBA are accepted. The runtime schema only spells out the longer tuple.
@@ -142,8 +149,8 @@ export class RuntimeReadTypes {
 				if (isColor(name) && typeof struct === "object" && struct.complex_type === "table") {
 					return {type: {...struct, parameters: struct.parameters.map(p=>({...p, optional: false}))}, source: `${name}.struct`};
 				}
-				if (this.normalized.get(name) === `${name}.struct` && typeof struct === "object" && struct.complex_type === "table") {
-					return {type: this.resolve(struct, this.inputs.has(name)), source: `${name}.struct`};
+				if (this.hasNestedStruct(name) && typeof struct === "object" && struct.complex_type === "table") {
+					return {type: this.resolve(struct, true), source: `${name}.input`};
 				}
 			}
 		}
