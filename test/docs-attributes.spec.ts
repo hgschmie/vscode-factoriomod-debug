@@ -255,16 +255,17 @@ await test("runtime shapes describe engine outputs while accepting their input f
 	assert.ok(members.includes("---@field (read) Vector Vector.read"));
 	assert.ok(fields("Vector.read").includes("---@field [1] float"));
 	assert.ok(fields("Vector.read").includes("---@field [2] float"));
-	assert.ok(members.includes("---@field (read) BoundingBox BoundingBox.read"));
-	assert.ok(fields("BoundingBox.struct").includes("---@field left_top MapPosition"));
-	assert.ok(fields("BoundingBox.struct").includes("---@field right_bottom MapPosition"));
-	assert.ok(fields("BoundingBox.struct").includes("---@field orientation? RealOrientation"));
+	assert.ok(members.includes("---@field (read) BoundingBox BoundingBox.struct"));
+	assert.ok(definitions.includes("---@class (exact) BoundingBox.struct:BoundingBox.input"));
+	assert.ok(definitions.includes("---@alias BoundingBox.read BoundingBox.struct"));
+	assert.ok(definitions.includes("---@alias BoundingBox (BoundingBox.input)|([MapPosition, MapPosition])"));
+	assert.ok(legacyAliases.includes("---@alias BoundingBox (BoundingBox.struct)|([MapPosition, MapPosition])"));
 	for (const corner of ["left_top", "right_bottom"]) {
-		assert.ok(fields("BoundingBox.read").includes(`---@field (read) ${corner} MapPosition.struct`));
-		assert.ok(fields("BoundingBox.read").includes(`---@field (write) ${corner} MapPosition`));
+		assert.ok(fields("BoundingBox.input").includes(`---@field ${corner} MapPosition`));
+		assert.ok(fields("BoundingBox.struct").includes(`---@field (read) ${corner} MapPosition.struct`));
+		assert.ok(fields("BoundingBox.struct").includes(`---@field (write) ${corner} MapPosition`));
 	}
-	assert.ok(definitions.includes("---@class (exact) BoundingBox.read:BoundingBox.struct"));
-	assert.ok(fields("BoundingBox.read").includes("---@field orientation? RealOrientation"));
+	assert.ok(fields("BoundingBox.struct").includes("---@field orientation? RealOrientation"));
 	assert.ok(members.includes("---@field (read) ScriptRenderTarget ScriptRenderTargetTable.read"));
 	assert.ok(fields("ScriptRenderTargetTable.read").includes("---@field (read) position? MapPosition.struct"));
 	assert.ok(fields("ScriptRenderTargetTable.read").includes("---@field (write) position? MapPosition"));
