@@ -118,7 +118,11 @@ await test("runtime position outputs have named coordinates while inputs accept 
 	assert.match(declaration("Waypoint"), /^---@field position MapPosition$/m);
 	assert.match(declaration("Waypoint.read:Waypoint"), /^---@field position MapPosition\.struct$/m);
 	const surface = await library("emmylua", "runtime-api/LuaSurface.lua");
-	assert.match(surface, /^---@field map_gen_settings MapGenSettings$/m);
+	assert.match(surface, /^---@field \(read\) map_gen_settings MapGenSettings\.read$/m);
+	assert.match(surface, /^---@field \(write\) map_gen_settings MapGenSettings$/m);
+	const readSettings = declaration("MapGenSettings.read:MapGenSettings");
+	assert.match(readSettings, /^---@field \(read\) starting_points \(MapPosition\.struct\)\[\]$/m);
+	assert.match(readSettings, /^---@field \(write\) starting_points \(MapPosition\)\[\]$/m);
 	assert.match(declaration("MapGenSettings"), /^---@field starting_points \(MapPosition\)\[\]$/m);
 
 	const legacy = await library("luals", "runtime-api/LuaEntity.lua");
@@ -195,11 +199,57 @@ await test("runtime shapes describe engine outputs while accepting their input f
 	assert.ok(members.includes("---@field (read) Vector Vector.read"));
 	assert.ok(fields("Vector.read").includes("---@field [1] float"));
 	assert.ok(fields("Vector.read").includes("---@field [2] float"));
-	assert.ok(members.includes("---@field (read) BoundingBox BoundingBox.struct"));
+	assert.ok(members.includes("---@field (read) BoundingBox BoundingBox.read"));
 	assert.ok(fields("BoundingBox.struct").includes("---@field left_top MapPosition"));
 	assert.ok(fields("BoundingBox.struct").includes("---@field right_bottom MapPosition"));
 	assert.ok(fields("BoundingBox.struct").includes("---@field orientation? RealOrientation"));
-	assert.ok(members.includes("---@field (read) ScriptRenderTarget ScriptRenderTargetTable"));
+	for (const corner of ["left_top", "right_bottom"]) {
+		assert.ok(fields("BoundingBox.read").includes(`---@field (read) ${corner} MapPosition.struct`));
+		assert.ok(fields("BoundingBox.read").includes(`---@field (write) ${corner} MapPosition`));
+	}
+	assert.ok(definitions.includes("---@class (exact) BoundingBox.read:BoundingBox.struct"));
+	assert.ok(fields("BoundingBox.read").includes("---@field orientation? RealOrientation"));
+	assert.ok(members.includes("---@field (read) ScriptRenderTarget ScriptRenderTargetTable.read"));
+	assert.ok(fields("ScriptRenderTargetTable.read").includes("---@field (read) position? MapPosition.struct"));
+	assert.ok(fields("ScriptRenderTargetTable.read").includes("---@field (write) position? MapPosition"));
+	assert.ok(fields("ScriptRenderTargetTable.read").includes("---@field (read) offset? Vector.read"));
+	assert.ok(fields("ScriptRenderTargetTable.read").includes("---@field (write) offset? Vector"));
 	assert.ok(fields("ScriptRenderTargetTable").includes("---@field position? MapPosition"));
 	assert.ok(fields("ScriptRenderTargetTable").includes("---@field offset? Vector"));
+});
+
+await test("shared runtime records propagate read types through variants, recursion and inline states", async ()=>{
+	const doc = (name:string)=>({name, order: 0, description: ""});
+	const param = (name:string, type:ApiType)=>({...doc(name), type, optional: false});
+	const state:ApiTableType = {complex_type: "table", parameters: [param("position", "MapPosition")]};
+	const {dir, args} = await fixture({
+		concepts: [
+			{...doc("Order"), type: {complex_type: "table", parameters: [], variant_parameter_groups: [
+				{...doc("move"), parameters: [param("to", "MapPosition")]},
+				{...doc("repeat"), parameters: [param("next", "Order")]},
+			]}},
+			{...doc("Plan"), type: {complex_type: "table", parameters: [param("order", "Order"), param("state", state)]}},
+			{...doc("InputOnly"), type: state},
+		],
+		classes: [{...doc("Controller"), abstract: false, methods: [], operators: [], attributes: [
+			member("state", state, state), member("plan", "Plan", "Plan"), member("filter", undefined, "InputOnly"),
+		]}],
+	});
+	await forkTest(cli, ["docs", dir, ...args, "--target", "emmylua"]);
+	const output = (name:string)=>readFile(path.join(dir, "factorio/library/runtime-api", name + ".lua"), "utf8");
+	const controller = await output("Controller");
+	assert.match(controller, /^---@field \(read\) state Controller\.state\.read$/m);
+	assert.match(controller, /^---@field \(write\) state Controller\.state$/m);
+	assert.match(controller, /^---@field \(read\) position MapPosition\.struct$/m);
+	assert.match(controller, /^---@field \(write\) position MapPosition$/m);
+	const definitions = await output("concepts");
+	for (const [field, read, write] of [["order", "Order.read", "Order"], ["next", "Order.read", "Order"], ["to", "MapPosition.struct", "MapPosition"]]) {
+		assert.ok(definitions.includes(`---@field (read) ${field} ${read}\n`));
+		assert.ok(definitions.includes(`---@field (write) ${field} ${write}\n`));
+	}
+	assert.equal(definitions.match(/^---@alias Order\.read /gm)?.length, 1);
+	assert.match(definitions, /^---@field \(read\) state Plan\.read\.state$/m);
+	assert.match(definitions, /^---@field \(write\) state Plan\.state$/m);
+	assert.equal(definitions.match(/^---@class \(exact\) Plan\.state$/gm)?.length, 1);
+	assert.doesNotMatch(definitions, /InputOnly\.read/);
 });

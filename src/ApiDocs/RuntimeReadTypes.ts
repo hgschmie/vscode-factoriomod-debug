@@ -1,7 +1,7 @@
 // Replace type references only. Literal values, parameter names and input types stay intact.
-function mapReadType(type:ApiType, name:(name:string)=>string):ApiType {
+function mapReadType(type:ApiType, name:(name:string)=>string, writes?:WeakMap<ApiParameter, ApiType>):ApiType {
 	if (typeof type === "string") { return name(type); }
-	const map = (child:ApiType)=>mapReadType(child, name);
+	const map = (child:ApiType)=>mapReadType(child, name, writes);
 	switch (type.complex_type) {
 		case "array":
 		case "type":
@@ -15,7 +15,13 @@ function mapReadType(type:ApiType, name:(name:string)=>string):ApiType {
 		case "tuple":
 			return {...type, values: type.values.map(map)};
 		case "table": {
-			const parameter = (param:ApiParameter)=>({...param, type: map(param.type)});
+			const parameter = (param:ApiParameter)=>{
+				const read = {...param, type: map(param.type)};
+				if (writes && JSON.stringify(read.type) !== JSON.stringify(param.type)) {
+					writes.set(read, param.type);
+				}
+				return read;
+			};
 			return {...type, parameters: type.parameters.map(parameter),
 				variant_parameter_groups: type.variant_parameter_groups?.map(group=>({
 					...group, parameters: group.parameters.map(parameter),
@@ -75,8 +81,10 @@ function isColor(name:string) {
 }
 
 export class RuntimeReadTypes {
-	// A returned bounding box has named corners, but Lua code can replace a corner with a tuple.
-	private readonly names = new Map([
+	private readonly inputs:Set<string>;
+	// A projected field still accepts the original type when a mod edits the record.
+	readonly writes = new WeakMap<ApiParameter, ApiType>();
+	private readonly normalized = new Map([
 		["MapPosition", "MapPosition.struct"], ["TilePosition", "TilePosition.struct"],
 		["ChunkPosition", "ChunkPosition.struct"], ["EquipmentPosition", "EquipmentPosition.struct"],
 		["GuiLocation", "GuiLocation.struct"], ["Vector3D", "Vector3D.struct"],
@@ -84,11 +92,12 @@ export class RuntimeReadTypes {
 		["Color", "Color.read"], ["ColorModifier", "ColorModifier.read"],
 		["ScriptRenderTarget", "ScriptRenderTargetTable"],
 	]);
+	private readonly names = new Map(this.normalized);
 	readonly usedConcepts = new Set<string>();
 
 	constructor(docs: ApiDocs) {
-		const inputs = inputConcepts(docs);
-		// Find output-only concepts that transitively contain any normalized type.
+		this.inputs = inputConcepts(docs);
+		// Follow dependencies transitively. Only types reached from an output are emitted.
 		const dependents = new Map<string, string[]>();
 		for (const concept of docs.concepts) {
 			if (typeof concept.type === "object" && concept.type.complex_type === "builtin") { continue; }
@@ -104,7 +113,10 @@ export class RuntimeReadTypes {
 		}
 		for (const name of this.names.keys()) {
 			for (const user of dependents.get(name) ?? []) {
-				if (!inputs.has(user) && !this.names.has(user)) { this.names.set(user, `${user}.read`); }
+				// A named struct can itself contain normalized fields, as in BoundingBox.
+				if (!this.names.has(user) || this.names.get(user) === `${user}.struct`) {
+					this.names.set(user, `${user}.read`);
+				}
 			}
 		}
 	}
@@ -130,17 +142,23 @@ export class RuntimeReadTypes {
 				if (isColor(name) && typeof struct === "object" && struct.complex_type === "table") {
 					return {type: {...struct, parameters: struct.parameters.map(p=>({...p, optional: false}))}, source: `${name}.struct`};
 				}
+				if (this.normalized.get(name) === `${name}.struct` && typeof struct === "object" && struct.complex_type === "table") {
+					return {type: this.resolve(struct, this.inputs.has(name)), source: `${name}.struct`};
+				}
 			}
 		}
-		return {type: this.resolve(type), source: name};
+		return {type: this.resolve(type, this.inputs.has(name)), source: name};
 	}
 
-	resolve(type:ApiType):ApiType {
+	resolve(type:ApiType, writable = false):ApiType {
 		return mapReadType(type, name=>{
-			const read = this.names.get(name);
-			if (!read) { return name; }
+			// ScriptRenderTarget, for example, reads as a table with its own read view.
+			const target = this.names.get(name);
+			if (!target) { return name; }
+			const read = this.names.get(target) ?? target;
 			if (read === `${name}.read`) { this.usedConcepts.add(name); }
+			if (read === `${target}.read`) { this.usedConcepts.add(target); }
 			return read;
-		});
+		}, writable ? this.writes : undefined);
 	}
 }
