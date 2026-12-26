@@ -833,15 +833,21 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 			if (param.name === group_field_name) {
 				group_field = param;
 			}
-			lsclass.add(new LuaLSField(
-				is_tuple?new LuaLSLiteral(i++):param.name,
-				await this.LuaLS_type(adjust?.parameters?.[param.name]?.type ?? param.type, this.readTypes && {
-					file, table_class_name: `${table_class_name}.${param.name}`, format_description,
-					source_class_name: source_class_name && `${source_class_name}.${param.name}`,
-				}),
-				format_description(this.collect_description(param)),
-				param.optional,
-			));
+			const field = is_tuple ? new LuaLSLiteral(i++) : param.name;
+			const override = adjust?.parameters?.[param.name]?.type;
+			const read = await this.LuaLS_type(override ?? param.type, this.readTypes && {
+				file, table_class_name: `${table_class_name}.${param.name}`, format_description,
+				source_class_name: source_class_name && `${source_class_name}.${param.name}`,
+			});
+			const write = override ? undefined : this.readTypes?.writes.get(param);
+			lsclass.add(new LuaLSField(field, read, format_description(this.collect_description(param)),
+				param.optional, write ? "read" : undefined));
+			if (write) {
+				const input = await this.LuaLS_type(write, {
+					file, table_class_name: `${source_class_name}.${param.name}`, format_description, referenceOnly: true,
+				});
+				lsclass.add(new LuaLSField(field, input, undefined, param.optional, "write"));
+			}
 		}
 
 		if (type_data.variant_parameter_groups) {
@@ -884,6 +890,7 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 		file:LuaLSFile
 		table_class_name:string
 		source_class_name?:string
+		referenceOnly?:boolean
 		format_description:DocDescriptionFormatter
 	}):Promise<LuaLSType> {
 		if (!api_type) { return new LuaLSTypeName("any"); }
@@ -894,6 +901,7 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 			}
 			return {
 				file: in_parent.file,
+				referenceOnly: in_parent.referenceOnly,
 				table_class_name: `${in_parent.table_class_name}.${name}`,
 				source_class_name: in_parent.source_class_name && `${in_parent.source_class_name}.${name}`,
 				format_description: in_parent.format_description,
@@ -941,6 +949,8 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 				if (!in_parent) {
 					throw new Error(`${api_type.complex_type} without parent`);
 				}
+				// The ordinary input declaration already owns this inline record.
+				if (in_parent.referenceOnly) { return new LuaLSTypeName(in_parent.table_class_name); }
 				return this.LuaLS_table_type(api_type, in_parent.file, in_parent.table_class_name, in_parent.format_description,
 					undefined, undefined, in_parent.source_class_name);
 
@@ -949,6 +959,7 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 				if (!in_parent) {
 					throw new Error(`${api_type.complex_type} without parent`);
 				}
+				if (in_parent.referenceOnly) { return new LuaLSTypeName(in_parent.table_class_name); }
 				if (in_parent.source_class_name) { return new LuaLSTypeName(in_parent.source_class_name); }
 				const lsclass = new LuaLSClass(in_parent.table_class_name);
 				lsclass.flavor = "exact";
@@ -972,8 +983,8 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 		return this.LuaLS_type(this.readType(type), this.readTypes && {file, table_class_name: name, format_description});
 	}
 
-	private readType(type:ApiType|undefined) {
-		return type && this.readTypes ? this.readTypes.resolve(type) : type;
+	private readType(type:ApiType|undefined, writable = false) {
+		return type && this.readTypes ? this.readTypes.resolve(type, writable) : type;
 	}
 
 	private async LuaLS_attribute(attribute:ApiAttribute<V>, file:LuaLSFile, name:string,
@@ -984,7 +995,7 @@ export class ApiDocGenerator<V extends ApiVersions = ApiVersions> {
 		// A shared inline record can also be edited in Lua before it is written back.
 		const sharedTable = typeof declaredRead === "object" && declaredRead.complex_type === "table"
 			&& JSON.stringify(declaredRead) === JSON.stringify(write);
-		const read = sharedTable ? declaredRead : this.readType(declaredRead);
+		const read = this.readType(declaredRead, sharedTable);
 		if (this.target === "emmylua" && read !== undefined && write !== undefined && JSON.stringify(read) !== JSON.stringify(write)) {
 			// Keep the existing public table name when projection splits a formerly equal declaration.
 			const sameDeclaration = JSON.stringify(declaredRead) === JSON.stringify(write);
